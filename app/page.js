@@ -14,17 +14,23 @@ const DownloadAppBanner = () => {
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div className="text-center sm:text-left">
           <h3 className="font-bold text-lg">Get the Mobile App!</h3>
-          <p className="text-sm">Install the Web App for the best desktop and mobile experience.</p>
+          <p className="text-sm">
+            Tap the button, then choose <strong>Install</strong> in the app that opens.
+            On iPhone: Safari&rsquo;s Share button &rarr; <strong>Add to Home Screen</strong>.
+          </p>
         </div>
         <div className="flex flex-wrap justify-center gap-3">
           <a
-            href={pwaUrl}
+            /* ?install=1 makes the app show its install button / steps
+               straight away. A website can't install another site's app by
+               itself: the phone has to install it from the app's own page. */
+            href={`${pwaUrl}/?install=1`}
             className="bg-green-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
               <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 01-2 2H10a2 2 0 01-2-2z" />
             </svg>
-            Download App
+            Get the App
           </a>
           
         </div>

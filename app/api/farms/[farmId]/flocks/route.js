@@ -48,6 +48,8 @@ export async function GET(request, { params }) {
 
     return NextResponse.json(flocks);
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     await logAction({
       level: "ERROR",
       message: `Failed to fetch flocks for farm ${farmId}. Error: ${error.message}`,
@@ -154,6 +156,8 @@ export async function POST(request, { params }) {
 
     return NextResponse.json({ flock: newFlock, tempId }, { status: 201 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     await logAction(
       "ERROR",
       `Failed to create flock for farm ${farmId}. Error: ${error.message}`,

@@ -26,7 +26,7 @@ export async function PATCH(req, context) {
 
     try {
         const { params } = await routeContextSchema.parse(await context);
-        const { farmId, requestId } = params;
+        const { farmId, requestId } = await params;
         const body = await req.json();
         const { status } = patchBodySchema.parse(body);
 

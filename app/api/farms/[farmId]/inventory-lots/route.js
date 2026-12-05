@@ -43,6 +43,8 @@ export async function GET(request, { params }) {
         return NextResponse.json({ items: inventoryItems, lots: inventoryLots });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
         await log(
             "ERROR",
             `Failed to fetch inventory data for farm ${farmId}. Error: ${error.message}`,
@@ -146,6 +148,8 @@ export async function POST(request, { params }) {
         return NextResponse.json(newLot, { status: 201 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
         await log(
             "ERROR",
             `Failed to record new stock for farm ${farmId}. Error: ${error.message}`,

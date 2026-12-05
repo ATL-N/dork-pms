@@ -118,7 +118,7 @@ async function getFlockPerformanceReport(farmId) {
         where: { farmId },
         include: {
             feedConsumption: true,
-            mortalityRecords: true,
+            mortalityRecords: { where: { status: 'APPROVED' } }, // rejected and waiting reports are not deaths yet
             birdResales: true,
         }
     });

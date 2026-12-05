@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { getCurrentUser } from '@/app/lib/session';
 import { logAction } from '@/app/lib/logging';
@@ -36,6 +37,8 @@ export async function GET(request) {
     await logAction('INFO', `User ${user.id} fetched their farms` , { userId: user.id });
     return new Response(JSON.stringify(farms), { status: 200 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     await logAction('ERROR', 'Failed to search farms', { userId: user.id, error: error.message });
     console.error("Failed to search farms:", error);
     return new Response(JSON.stringify({ error: 'Failed to search farms' }), { status: 500 });
@@ -93,6 +96,8 @@ export async function POST(request) {
     await logAction('INFO', `User created a new farm: ${name}` , { userId: user.id, farmId: newFarm.id });
     return new Response(JSON.stringify(newFarm), { status: 201 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     await logAction('ERROR', 'Failed to create farm', { userId: user.id, error: error.message });
     console.error("Failed to create farm:", error);
     return new Response(JSON.stringify({ error: 'Failed to create farm' }), { status: 500 });

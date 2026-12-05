@@ -53,6 +53,8 @@ export async function GET(request) {
 
     return NextResponse.json(invoices);
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Error fetching invoices:', error);
     return NextResponse.json({ error: 'Failed to fetch invoices' }, { status: 500 });
   }
@@ -99,6 +101,8 @@ export async function POST(request) {
 
     return NextResponse.json(newInvoice, { status: 201 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Error creating invoice:', error);
     await createLog(
         'ERROR',

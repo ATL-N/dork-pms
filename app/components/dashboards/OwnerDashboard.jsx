@@ -12,6 +12,7 @@ import InviteVetModal from '../modals/InviteVetModal';
 import Modal from '../Modal';
 import { useFarm } from '@/app/context/FarmContext';
 import TaskManager from './TaskManager';
+import PendingDeathReports from './PendingDeathReports';
 
 export default function OwnerDashboard() {
   const [data, setData] = useState(null);
@@ -105,6 +106,8 @@ export default function OwnerDashboard() {
             <button onClick={() => openModal('inviteVet')} className="btn-secondary flex items-center" disabled={!currentFarm}><Briefcase size={16} className="mr-1" /> Invite Vet</button>
           </div>
         </div>
+
+        <PendingDeathReports />
         
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
           <SummaryCard title="Total Farms" value={summary.totalFarms ?? 'N/A'} icon={<Home />} />

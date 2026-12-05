@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/app/lib/prisma';
 import { getCurrentUser } from '@/app/lib/session';
-
-const prisma = new PrismaClient();
+import { getFarmRole } from '@/app/lib/farmAccess';
+import { recordCreated } from '@/app/lib/recordAudit';
 
 export async function POST(request) {
     const currentUser = await getCurrentUser(request);
@@ -16,6 +16,9 @@ export async function POST(request) {
 
         if (!birdSaleId || !transactionId || !farmId || !flockId || !date || !quantity || !revenue) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+        }
+        if (!(await getFarmRole(currentUser, farmId))) {
+            return NextResponse.json({ error: "You don't have access to this farm" }, { status: 403 });
         }
 
         const result = await prisma.$transaction(async (tx) => {
@@ -45,9 +48,12 @@ export async function POST(request) {
             });
 
             const flock = await tx.flock.findUnique({ where: { id: flockId } });
-            if (!flock) {
-                throw new Error('Flock not found');
+            if (!flock || flock.farmId !== farmId) {
+                throw Object.assign(new Error('Flock not found on this farm'), { http: 404 });
             }
+            await recordCreated(tx, {
+                farmId, flockId, recordType: 'BIRD_SALE', record: birdSale, userId: currentUser.id, enteredAtRaw: body.enteredAt,
+            });
             const newQuantity = flock.quantity - quantity;
 
             await tx.flock.update({
@@ -64,6 +70,9 @@ export async function POST(request) {
         return NextResponse.json(result, { status: 201 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
+        if (error.http === 404) return NextResponse.json({ error: error.message }, { status: 404 });
         console.error(`Error creating bird sale:`, error);
         return NextResponse.json({ error: 'Failed to create bird sale' }, { status: 500 });
     }

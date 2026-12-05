@@ -1,11 +1,11 @@
 // app/api/farms/[farmId]/flocks/[flockId]/bird-resales/route.js
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/app/lib/prisma';
 import { getCurrentUser } from '@/app/lib/session';
 import { logAction } from '@/app/lib/logging';
+import { getFarmRole } from '@/app/lib/farmAccess';
+import { recordCreated } from '@/app/lib/recordAudit';
 import { z } from 'zod';
-
-const prisma = new PrismaClient();
 
 const postBodySchema = z.object({
     quantity: z.number().int().positive("Quantity must be a positive number."),
@@ -35,10 +35,7 @@ export async function POST(request, { params }) {
             return NextResponse.json({ error: 'Flock not found' }, { status: 404 });
         }
 
-        const farm = await prisma.farm.findUnique({ where: { id: farmId } });
-        const farmUser = await prisma.farmUser.findFirst({ where: { farmId, userId: user.id } });
-
-        if (!farm || (farm.ownerId !== user.id && !farmUser && user.userType !== 'ADMIN')) {
+        if (!(await getFarmRole(user, farmId))) {
             await logAction('WARN', `User ${user.id} unauthorized to record bird sale for flock ${flockId}.`);
             return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
         }
@@ -50,8 +47,8 @@ export async function POST(request, { params }) {
         const newQuantity = flock.quantity - quantity;
         const shouldArchive = newQuantity <= 0;
 
-        const transactionResult = await prisma.$transaction(async (prisma) => {
-            const newSale = await prisma.birdResale.create({
+        const transactionResult = await prisma.$transaction(async (tx) => {
+            const newSale = await tx.birdResale.create({
                 data: {
                     flockId,
                     quantity,
@@ -62,7 +59,7 @@ export async function POST(request, { params }) {
                 },
             });
 
-            const updatedFlock = await prisma.flock.update({
+            const updatedFlock = await tx.flock.update({
                 where: { id: flockId },
                 data: {
                     quantity: {
@@ -72,17 +69,21 @@ export async function POST(request, { params }) {
                 },
             });
 
-            await prisma.revenue.create({
+            await tx.transaction.create({
                 data: {
                     farmId,
+                    type: 'REVENUE',
                     amount: revenue,
-                    category: 'Bird Sales',
+                    category: 'Bird Sale',
                     description: `Sale of ${quantity} birds from flock: ${flock.name}`,
                     customer: notes,
-                    date: new Date(),
-                }
+                    date: newSale.date,
+                },
             });
-            
+            await recordCreated(tx, {
+                farmId, flockId, recordType: 'BIRD_SALE', record: newSale, userId: user.id,
+            });
+
             return { newSale, updatedFlock };
         });
 

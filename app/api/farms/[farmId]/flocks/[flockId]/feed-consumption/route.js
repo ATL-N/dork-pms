@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import prisma from '@/app/lib/prisma';
 import { getCurrentUser } from '@/app/lib/session';
 import { logAction } from '@/app/lib/logging';
+import { getFarmRole } from '@/app/lib/farmAccess';
+import { recordCreated } from '@/app/lib/recordAudit';
 
 export async function POST(request, { params }) {
     const { farmId, flockId } = await params;
@@ -13,12 +15,7 @@ export async function POST(request, { params }) {
     }
 
     try {
-        // Authorize user
-        const farmUser = await prisma.farmUser.findUnique({
-            where: { farmId_userId: { farmId, userId: user.id } },
-        });
-
-        if (!farmUser) {
+        if (!(await getFarmRole(user, farmId))) {
             return NextResponse.json({ error: 'You do not have access to this farm.' }, { status: 403 });
         }
 
@@ -28,10 +25,10 @@ export async function POST(request, { params }) {
             inventoryLotId,
             quantity,
             date,
-            recordedById
+            enteredAt,
         } = data;
 
-        if (!consumptionId || !inventoryLotId || !quantity || !date || !recordedById) {
+        if (!consumptionId || !inventoryLotId || !quantity || !date) {
             return NextResponse.json({ error: 'Missing required fields in payload' }, { status: 400 });
         }
 
@@ -42,11 +39,11 @@ export async function POST(request, { params }) {
             });
 
             if (!lot) {
-                throw new Error(`Inventory lot with ID ${inventoryLotId} not found.`);
+                throw Object.assign(new Error(`Feed stock lot not found. It may have been deleted.`), { http: 400 });
             }
 
             if (lot.remainingQuantity < quantity) {
-                throw new Error(`Not enough stock in lot ${inventoryLotId}. Available: ${lot.remainingQuantity}, Required: ${quantity}`);
+                throw Object.assign(new Error(`Not enough feed in stock. Available: ${lot.remainingQuantity}, needed: ${quantity}.`), { http: 400 });
             }
 
             // 2. Create the feed consumption record
@@ -57,8 +54,17 @@ export async function POST(request, { params }) {
                     inventoryLotId,
                     quantity,
                     date: new Date(date),
-                    recordedById,
+                    // Always the signed-in user, never a name sent by the app.
+                    recordedById: user.id,
                 },
+            });
+
+            const flock = await tx.flock.findUnique({ where: { id: flockId }, select: { farmId: true } });
+            if (!flock || flock.farmId !== farmId) {
+                throw Object.assign(new Error('Flock not found in this farm.'), { http: 400 });
+            }
+            await recordCreated(tx, {
+                farmId, flockId, recordType: 'FEED', record: newConsumption, userId: user.id, enteredAtRaw: enteredAt,
             });
 
             // 3. Update the inventory lot's remaining quantity
@@ -83,6 +89,10 @@ export async function POST(request, { params }) {
         return NextResponse.json(result, { status: 201 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
+        // Business-rule failures must not be retried forever by the app.
+        if (error.http === 400) return NextResponse.json({ error: error.message }, { status: 400 });
         console.error('Failed to record feed consumption:', error);
         await logAction(
             'ERROR',

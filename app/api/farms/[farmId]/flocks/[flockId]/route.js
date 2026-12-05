@@ -39,7 +39,7 @@ export async function GET(req, {params}) {
       include: {
         growthRecords: { orderBy: { date: 'asc' } },
         vaccinationRecords: { orderBy: { date: 'asc' } },
-        mortalityRecords: { orderBy: { date: 'asc' } },
+        mortalityRecords: { where: { status: { not: 'REJECTED' } }, orderBy: { date: 'asc' } },
         feedConsumption: { orderBy: { date: 'asc' } },
         eggProductionRecords: { orderBy: { date: 'asc' } },
         birdResales: { orderBy: { date: 'asc' } },

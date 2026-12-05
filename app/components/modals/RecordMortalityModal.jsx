@@ -16,7 +16,11 @@ export default function RecordMortalityModal({ flock, onClose, onSave, isSubmitt
 
   return (
     <div className="bg-[color:var(--card)] p-6 rounded-lg shadow-lg w-full max-w-md">
-      <h2 className="text-xl font-bold mb-4">Record Mortality for {flock.name}</h2>
+      <h2 className="text-xl font-bold mb-2">Record Mortality for {flock.name}</h2>
+      <p className="text-sm text-[color:var(--muted-foreground)] mb-4">
+        Reports by workers wait for the owner or a manager to approve them before the birds come off the count.
+        Workers should report from the phone app, which takes the photo with the live camera.
+      </p>
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-sm font-medium mb-1">Date</label>

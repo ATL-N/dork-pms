@@ -7,6 +7,7 @@ import SummaryCard from './SummaryCard';
 import Alerts from './Alerts';
 import LoadingSpinner from '../LoadingSpinner';
 import { useFarm } from '@/app/context/FarmContext';
+import PendingDeathReports from './PendingDeathReports';
 
 export default function ManagerDashboard() {
   const [data, setData] = useState(null);
@@ -43,6 +44,8 @@ export default function ManagerDashboard() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{dashboardTitle}</h1>
+
+      <PendingDeathReports />
       
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <SummaryCard 

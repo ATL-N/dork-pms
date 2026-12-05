@@ -1,138 +1,105 @@
 // app/api/farms/[farmId]/flocks/[flockId]/feed-consumption/[recordId]/route.js
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/app/lib/prisma';
 import { getCurrentUser } from '@/app/lib/session';
 import { logAction } from '@/app/lib/logging';
+import { getFarmRole } from '@/app/lib/farmAccess';
+import { editLockReason, recordChange } from '@/app/lib/recordAudit';
 
-const prisma = new PrismaClient();
+async function loadForChange(recordId, user, farmId, flockId) {
+    const record = await prisma.feedConsumption.findUnique({
+        where: { id: recordId },
+        include: { flock: { select: { farmId: true } } },
+    });
+    if (!record || record.flockId !== flockId || record.flock.farmId !== farmId) {
+        return { status: 404, error: 'Feed record not found' };
+    }
+    const role = await getFarmRole(user, farmId);
+    const reason = editLockReason({ role, userId: user.id, record });
+    if (reason) {
+        await logAction('WARN', `User ${user.id} was refused a change to feed record ${recordId}: ${reason}`);
+        return { status: 403, error: `Forbidden: ${reason}` };
+    }
+    return { record };
+}
 
 export async function PUT(request, { params }) {
-    const { recordId } = await params;
-    const currentUser = await getCurrentUser(request);
+    const { farmId, flockId, recordId } = await params;
+    const user = await getCurrentUser(request);
+    if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
 
-    if (!currentUser) {
-        return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
-    }
+    const { record, status, error } = await loadForChange(recordId, user, farmId, flockId);
+    if (!record) return NextResponse.json({ error }, { status });
 
     try {
-        const farmUser = await prisma.farmUser.findFirst({
-            where: {
-                userId: currentUser.id,
-                farm: {
-                    flocks: {
-                        some: {
-                            feedConsumption: {
-                                some: { id: recordId }
-                            }
-                        }
-                    }
-                },
-                role: { in: ['OWNER', 'MANAGER'] },
-            },
-        });
-
-        const recordForFarm = await prisma.feedConsumption.findFirst({
-            where: {
-                id: recordId,
-                flock: {
-                    farm: {
-                        ownerId: currentUser.id,
-                    }
-                }
-            }
-        });
-
-        if (!recordForFarm && !farmUser && currentUser.userType !== 'ADMIN') {
-            await logAction('WARN', `User ${currentUser.id} unauthorized to edit feed consumption record ${recordId}.`);
-            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const body = await request.json();
+        const quantity = body.quantity === undefined ? record.quantity : parseFloat(body.quantity);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+            return NextResponse.json({ error: 'Quantity must be more than 0.' }, { status: 422 });
         }
 
-        const body = await request.json();
-        const { quantity, feedItemId } = body;
-
-        const updatedRecord = await prisma.feedConsumption.update({
-            where: { id: recordId },
-            data: {
-                quantity: quantity ? parseFloat(quantity) : undefined,
-                feedItemId: feedItemId,
-            },
+        const updated = await prisma.$transaction(async (tx) => {
+            // Feed comes out of the stock lot it was taken from: put back or
+            // take out the difference.
+            const delta = quantity - record.quantity;
+            if (delta !== 0) {
+                const lot = await tx.inventoryLot.findUnique({ where: { id: record.inventoryLotId } });
+                if (lot) {
+                    if (delta > lot.remainingQuantity) {
+                        throw Object.assign(new Error(`Not enough feed left in that stock. Available: ${lot.remainingQuantity}.`), { http: 400 });
+                    }
+                    await tx.inventoryLot.update({
+                        where: { id: lot.id },
+                        data: { remainingQuantity: { decrement: delta } },
+                    });
+                }
+            }
+            const after = await tx.feedConsumption.update({ where: { id: recordId }, data: { quantity } });
+            await recordChange(tx, {
+                farmId, flockId, recordType: 'FEED', recordId, action: 'UPDATE',
+                userId: user.id, before: record, after, recordDate: record.date,
+            });
+            return after;
         });
 
-        await logAction('INFO', `User ${currentUser.id} updated feed consumption record ${recordId}.`, { userId: currentUser.id, recordId: recordId });
-        return NextResponse.json(updatedRecord, { status: 200 });
-
+        await logAction('INFO', `User ${user.id} updated feed consumption record ${recordId}.`, { userId: user.id, recordId });
+        return NextResponse.json(updated, { status: 200 });
     } catch (error) {
-        console.error("Failed to update feed consumption record:", error);
-        await logAction('ERROR', `Failed to update feed consumption record ${recordId}. Error: ${error.message}`, { userId: currentUser.id, recordId: recordId, error: error.stack });
+        if (error.http === 400) return NextResponse.json({ error: error.message }, { status: 400 });
+        console.error('Failed to update feed consumption record:', error);
+        await logAction('ERROR', `Failed to update feed consumption record ${recordId}. Error: ${error.message}`, { userId: user.id, recordId, error: error.stack });
         return NextResponse.json({ error: 'Failed to update feed consumption record' }, { status: 500 });
     }
 }
 
-
 export async function DELETE(request, { params }) {
-  const currentUser = await getCurrentUser(request);
-  if (!currentUser) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+    const { farmId, flockId, recordId } = await params;
+    const user = await getCurrentUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { farmId, flockId, recordId } = await params;
+    const { record, status, error } = await loadForChange(recordId, user, farmId, flockId);
+    // Already deleted (e.g. a retried sync request): treat as success.
+    if (status === 404) return new Response(null, { status: 204 });
+    if (!record) return NextResponse.json({ error }, { status });
 
-  try {
-    const farmUser = await prisma.farmUser.findFirst({
-      where: {
-        farmId: farmId,
-        userId: currentUser.id,
-        role: { in: ['OWNER', 'MANAGER'] },
-      },
-    });
-
-    const farm = await prisma.farm.findUnique({ where: { id: farmId } });
-
-    if (!farm || (farm.ownerId !== currentUser.id && !farmUser && currentUser.userType !== 'ADMIN')) {
-      await logAction('WARN', `User ${currentUser.id} unauthorized to delete feed consumption record ${recordId}.`);
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-
-    // Optional: Check if the flock belongs to the farm
-    const flock = await prisma.flock.findFirst({
-        where: { id: flockId, farmId: farmId }
-    });
-
-    if (!flock) {
-        return NextResponse.json({ error: 'Flock not found in this farm' }, { status: 404 });
-    }
-
-    // Get the original record to adjust inventory
-    const originalRecord = await prisma.feedConsumption.findUnique({
-        where: { id: recordId },
-    });
-
-    if (!originalRecord) {
-        return NextResponse.json({ error: 'Feed consumption record not found' }, { status: 404 });
-    }
-
-
-    await prisma.$transaction(async (tx) => {
-        // Delete the record
-        await tx.feedConsumption.delete({
-            where: { id: recordId },
+    try {
+        await prisma.$transaction(async (tx) => {
+            await tx.feedConsumption.delete({ where: { id: recordId } });
+            // Put the feed back into the stock lot it came from.
+            await tx.inventoryLot.updateMany({
+                where: { id: record.inventoryLotId },
+                data: { remainingQuantity: { increment: record.quantity } },
+            });
+            await recordChange(tx, {
+                farmId, flockId, recordType: 'FEED', recordId, action: 'DELETE',
+                userId: user.id, before: record, recordDate: record.date,
+            });
         });
 
-        // Add the consumed quantity back to the inventory
-        await tx.inventoryItem.update({
-            where: { id: originalRecord.feedItemId },
-            data: {
-                currentStock: {
-                    increment: originalRecord.quantity,
-                },
-            },
-        });
-    });
-
-    await logAction('INFO', `User ${currentUser.id} deleted feed consumption record ${recordId}.`, { userId: currentUser.id, farmId: farmId, flockId: flockId });
-    return new NextResponse(null, { status: 204 });
-  } catch (error) {
-    console.error('Error deleting feed consumption record:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
-  }
+        await logAction('INFO', `User ${user.id} deleted feed consumption record ${recordId}.`, { userId: user.id, farmId, flockId });
+        return new Response(null, { status: 204 });
+    } catch (error) {
+        console.error('Error deleting feed consumption record:', error);
+        return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    }
 }

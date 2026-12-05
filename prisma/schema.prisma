@@ -97,15 +97,15 @@ enum TransactionType {
 // CORE MODELS
 
 model Farm {
-  id          String   @id @default(cuid())
-  name        String
-  location    String?
-  gpsAddress  String?  @map("gps_address")
-  latitude    Float?
-  longitude   Float?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  ownerId     String
+  id         String   @id @default(cuid())
+  name       String
+  location   String?
+  gpsAddress String?  @map("gps_address")
+  latitude   Float?
+  longitude  Float?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  ownerId    String
 
   owner               User                 @relation("FarmOwner", fields: [ownerId], references: [id])
   users               FarmUser[]
@@ -123,6 +123,7 @@ model Farm {
   customTaskSchedules CustomTaskSchedule[]
   useCustomSchedule   Boolean              @default(false)
   farmSummary         FarmSummary?
+  recordChanges       RecordChange[]
 
   @@index([name])
   @@index([latitude, longitude])
@@ -130,10 +131,10 @@ model Farm {
 }
 
 model FarmSummary {
-  id                  String   @id @default(cuid())
-  farmId              String   @unique
-  totalEggsAvailable  Int      @default(0)
-  lastUpdatedAt       DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  farmId             String   @unique
+  totalEggsAvailable Int      @default(0)
+  lastUpdatedAt      DateTime @updatedAt
 
   farm Farm @relation(fields: [farmId], references: [id], onDelete: Cascade)
 }
@@ -177,6 +178,9 @@ model User {
   recordedEggSales        EggSale[]
   eggProductionRecords    EggProductionRecord[]
   mortalityRecords        MortalityRecord[]
+  reviewedMortalities     MortalityRecord[]         @relation("MortalityReviewer")
+  headcounts              Headcount[]               @relation("HeadcountCounter")
+  recordChanges           RecordChange[]            @relation("RecordChanger")
   growthRecords           GrowthRecord[]
   PasswordResetToken      PasswordResetToken[]
   interactions            UserAdInteraction[]
@@ -467,6 +471,7 @@ model Flock {
   growthRecords        GrowthRecord[]
   eggProductionRecords EggProductionRecord[]
   mortalityRecords     MortalityRecord[]
+  headcounts           Headcount[]
   feedConsumption      FeedConsumption[]
   birdResales          BirdResale[]
   healthTasks          HealthTask[]
@@ -489,8 +494,8 @@ model HealthTask {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  flock         Flock             @relation(fields: [flockId], references: [id], onDelete: Cascade)
-  dailyRecords  DailyTaskRecord[]
+  flock        Flock             @relation(fields: [flockId], references: [id], onDelete: Cascade)
+  dailyRecords DailyTaskRecord[]
 
   @@index([flockId, scheduledDate])
 }
@@ -525,18 +530,113 @@ model EggProductionRecord {
   @@index([flockId, date])
 }
 
+enum MortalityStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model MortalityRecord {
-  id           String   @id @default(cuid())
+  id           String          @id @default(cuid())
   date         DateTime
   quantity     Int
   cause        String?
   flockId      String
   recordedById String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  // Verification: worker reports stay PENDING until an owner/manager reviews
+  // them. Only APPROVED records reduce the flock's live bird count.
+  status       MortalityStatus @default(APPROVED)
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  // Machine-detected warnings, e.g. ["DUPLICATE_PHOTO","NO_PHOTO","LATE_UPLOAD"]
+  flags        String[]        @default([])
+  latitude     Float?
+  longitude    Float?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
 
-  flock      Flock @relation(fields: [flockId], references: [id], onDelete: Cascade)
-  recordedBy User  @relation(fields: [recordedById], references: [id])
+  flock      Flock            @relation(fields: [flockId], references: [id], onDelete: Cascade)
+  recordedBy User             @relation(fields: [recordedById], references: [id])
+  reviewedBy User?            @relation("MortalityReviewer", fields: [reviewedById], references: [id])
+  photos     MortalityPhoto[]
+
+  @@index([flockId, date])
+  @@index([status])
+}
+
+model MortalityPhoto {
+  id                String   @id @default(cuid())
+  mortalityRecordId String
+  farmId            String
+  url               String
+  sha256            String
+  // 64-bit difference hash (hex) used to detect re-used / re-shot photos
+  dHash             String
+  capturedAt        DateTime
+  latitude          Float?
+  longitude         Float?
+  // Set when this photo matches an earlier photo on the same farm
+  duplicateOfId     String?
+  createdAt         DateTime @default(now())
+
+  mortalityRecord MortalityRecord @relation(fields: [mortalityRecordId], references: [id], onDelete: Cascade)
+
+  @@index([farmId])
+  @@index([sha256])
+}
+
+// In-person bird count done by the owner or a supervisor (MANAGER).
+model Headcount {
+  id            String   @id @default(cuid())
+  flockId       String
+  countedById   String
+  date          DateTime @default(now())
+  countedBirds  Int
+  // What the records said the flock should have at count time
+  expectedBirds Int
+  difference    Int
+  // Whether the flock's live count was corrected to countedBirds
+  applied       Boolean  @default(false)
+  notes         String?
+  createdAt     DateTime @default(now())
+
+  flock     Flock @relation(fields: [flockId], references: [id], onDelete: Cascade)
+  countedBy User  @relation("HeadcountCounter", fields: [countedById], references: [id])
+
+  @@index([flockId, date])
+}
+
+// Edit history for farm records: every create, change and delete of egg,
+// feed, death and bird-sale records, with the values before and after.
+// Written by the server only, so workers cannot hide a change.
+model RecordChange {
+  id          String    @id @default(cuid())
+  farmId      String
+  flockId     String?
+  // EGG | FEED | MORTALITY | BIRD_SALE
+  recordType  String
+  recordId    String
+  // CREATE | UPDATE | DELETE
+  action      String
+  changedById String
+  // The day the record is about
+  recordDate  DateTime?
+  // When it was typed in on the device (device clock, so only a hint)
+  enteredAt   DateTime?
+  before      Json?
+  after       Json?
+  // LATE_ENTRY (typed in 2+ days after the day it is about),
+  // LATE_SYNC (reached the server 2+ days after it was typed in)
+  flags       String[]  @default([])
+  // When the server received it
+  createdAt   DateTime  @default(now())
+
+  farm      Farm @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  changedBy User @relation("RecordChanger", fields: [changedById], references: [id])
+
+  @@index([farmId, createdAt])
+  @@index([recordId])
 }
 
 model FeedItem {
@@ -606,13 +706,13 @@ model FormulationIngredient {
 }
 
 model InventoryItem {
-  id                String  @id @default(cuid())
+  id                String @id @default(cuid())
   name              String
   category          String // e.g., Feed, Medication, Supplies
   unit              String // Standard consumption unit, e.g., "kg", "ml", "pcs"
   lowStockThreshold Float?
   farmId            String
-  status            String  @default("active") // e.g., active, archived
+  status            String @default("active") // e.g., active, archived
 
   farm Farm           @relation(fields: [farmId], references: [id], onDelete: Cascade)
   lots InventoryLot[]
@@ -621,19 +721,19 @@ model InventoryItem {
 }
 
 model InventoryLot {
-  id                String    @id @default(cuid())
-  inventoryItemId   String
-  purchaseDate      DateTime
-  supplier          String?
-  initialQuantity   Float
-  remainingQuantity Float
-  unit              String // Purchase unit, e.g., "bag", "bottle"
-  totalCost         Float
-  unitConversionFactor Float? @default(1) // e.g., if purchase unit is "bag" and consumption is "kg", this could be 50 (50kg/bag)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                   String   @id @default(cuid())
+  inventoryItemId      String
+  purchaseDate         DateTime
+  supplier             String?
+  initialQuantity      Float
+  remainingQuantity    Float
+  unit                 String // Purchase unit, e.g., "bag", "bottle"
+  totalCost            Float
+  unitConversionFactor Float?   @default(1) // e.g., if purchase unit is "bag" and consumption is "kg", this could be 50 (50kg/bag)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
-  inventoryItem     InventoryItem       @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem     InventoryItem     @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
   feedConsumptions  FeedConsumption[]
   healthTaskRecords DailyTaskRecord[]
 
@@ -760,53 +860,53 @@ model DailyTaskRecord {
   healthTask   HealthTask @relation(fields: [healthTaskId], references: [id], onDelete: Cascade)
 
   inventoryLotId String?
-  
-    inventoryLot   InventoryLot? @relation(fields: [inventoryLotId], references: [id])
-  
-    @@unique([healthTaskId, date])
-    @@index([healthTaskId])
-  }
-  
-  // BENCHMARK MODELS
-  
-  model Breed {
-    id          Int      @id @default(autoincrement())
-    name        String   @unique
-    type        String   // "LAYER" or "BROILER"
-    benchmarks  StandardBenchmark[]
-    createdAt   DateTime @default(now())
-    updatedAt   DateTime @updatedAt
-  }
-  
-  model StandardBenchmark {
-    id                        Int      @id @default(autoincrement())
-    breedId                   Int
-    breed                     Breed    @relation(fields: [breedId], references: [id], onDelete: Cascade)
-    week                      Int
-    expectedBodyWeight        Float?
-    expectedFeedIntake        Float?
-    expectedEggProductionRate Float?
-    createdAt                 DateTime @default(now())
-    updatedAt                 DateTime @updatedAt
-  
-    @@unique([breedId, week])
-  }
+
+  inventoryLot InventoryLot? @relation(fields: [inventoryLotId], references: [id])
+
+  @@unique([healthTaskId, date])
+  @@index([healthTaskId])
+}
+
+// BENCHMARK MODELS
+
+model Breed {
+  id         Int                 @id @default(autoincrement())
+  name       String              @unique
+  type       String // "LAYER" or "BROILER"
+  benchmarks StandardBenchmark[]
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+}
+
+model StandardBenchmark {
+  id                        Int      @id @default(autoincrement())
+  breedId                   Int
+  breed                     Breed    @relation(fields: [breedId], references: [id], onDelete: Cascade)
+  week                      Int
+  expectedBodyWeight        Float?
+  expectedFeedIntake        Float?
+  expectedEggProductionRate Float?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  @@unique([breedId, week])
+}
 
 // ADVERTISEMENT MODELS
 
 model Advertisement {
-  id               String    @id @default(cuid())
+  id               String   @id @default(cuid())
   title            String
   body             String
   imageUrl         String
   callToActionText String
   callToActionUrl  String
-  isActive         Boolean   @default(false)
-  priority         Int       @default(10)
-  viewCount        Int       @default(0)
-  clickCount       Int       @default(0)
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  isActive         Boolean  @default(false)
+  priority         Int      @default(10)
+  viewCount        Int      @default(0)
+  clickCount       Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   interactions UserAdInteraction[]
 }
@@ -816,8 +916,8 @@ model UserAdInteraction {
   userId    String
   adId      String
   viewedAt  DateTime @default(now())
-  type      String   // "CUSTOM" or "LOCAL"
-  timeOfDay String   // "MORNING" or "AFTERNOON"
+  type      String // "CUSTOM" or "LOCAL"
+  timeOfDay String // "MORNING" or "AFTERNOON"
 
   user User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   ad   Advertisement @relation(fields: [adId], references: [id], onDelete: Cascade)

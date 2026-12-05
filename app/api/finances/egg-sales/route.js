@@ -55,6 +55,8 @@ export async function POST(request) {
         return NextResponse.json({ eggSale: newEggSale, transaction: newTransaction }, { status: 201 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
         console.error(`Error creating egg sale:`, error);
         return NextResponse.json({ error: 'Failed to create egg sale' }, { status: 500 });
     }

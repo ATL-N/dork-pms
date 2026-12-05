@@ -44,6 +44,8 @@ export async function GET(request, { params }) {
 
     return NextResponse.json(growthRecords, { status: 200 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Failed to fetch growth records:', error);
     return NextResponse.json({ error: 'Failed to fetch growth records' }, { status: 500 });
   }
@@ -95,6 +97,8 @@ export async function POST(request, { params }) {
 
     return NextResponse.json(newGrowthRecord, { status: 201 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Failed to create growth record:', error);
     return NextResponse.json({ error: 'Failed to create growth record' }, { status: 500 });
   }

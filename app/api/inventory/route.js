@@ -41,6 +41,8 @@ export async function GET(request) {
 
     return NextResponse.json(inventoryItems);
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Error fetching inventory items:', error);
     return NextResponse.json({ error: 'Failed to fetch inventory items' }, { status: 500 });
   }
@@ -83,6 +85,8 @@ export async function POST(request) {
 
     return NextResponse.json(newItem, { status: 201 });
   } catch (error) {
+    // Same client id sent twice (sync retry): the record already exists.
+    if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
     console.error('Error creating inventory item:', error);
     await log(
         'error',

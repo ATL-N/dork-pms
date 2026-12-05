@@ -7,7 +7,7 @@ import { logAction } from '@/app/lib/logging';
 const prisma = new PrismaClient();
 
 export async function GET(request, { params }) {
-    const { farmId, taskId } = params;
+    const { farmId, taskId } = await params;
     const user = await getCurrentUser(request);
 
     if (!user) {
@@ -35,6 +35,8 @@ export async function GET(request, { params }) {
         return NextResponse.json(dailyRecords, { status: 200 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
         await logAction(
             "ERROR",
             `Failed to fetch daily records for health task ${taskId}. Error: ${error.message}`,
@@ -82,6 +84,8 @@ export async function POST(request, { params }) {
         return NextResponse.json(newRecord, { status: 201 });
 
     } catch (error) {
+      // Same client id sent twice (sync retry): the record already exists.
+      if (error?.code === 'P2002') return NextResponse.json({ error: 'Already exists' }, { status: 409 });
         await logAction(
             "ERROR",
             `Failed to create daily record for health task ${taskId}. Error: ${error.message}`,

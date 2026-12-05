@@ -7,7 +7,7 @@ import { logAction } from '@/app/lib/logging';
 const prisma = new PrismaClient();
 
 export async function GET(request, { params }) {
-    const { farmId, flockId } = params;
+    const { farmId, flockId } = await params;
     const user = await getCurrentUser(request);
 
     if (!user) {

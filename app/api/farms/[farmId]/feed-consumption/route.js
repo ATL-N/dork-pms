@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { getCurrentUser } from '@/app/lib/session';
 import { logAction as log } from '@/app/lib/logging';
+import { getFarmRole } from '@/app/lib/farmAccess';
+import { recordCreated } from '@/app/lib/recordAudit';
 
 const prisma = new PrismaClient();
 
@@ -66,11 +68,7 @@ export async function POST(request, { params }) {
     }
 
     try {
-        const farmUser = await prisma.farmUser.findUnique({
-            where: { farmId_userId: { farmId, userId: user.id } },
-        });
-
-        if (!farmUser) {
+        if (!(await getFarmRole(user, farmId))) {
             return NextResponse.json({ error: 'You do not have access to this farm.' }, { status: 403 });
         }
 
@@ -94,6 +92,11 @@ export async function POST(request, { params }) {
             return NextResponse.json({ error: 'No stock available for this item.' }, { status: 400 });
         }
 
+        const flock = await prisma.flock.findUnique({ where: { id: flockId }, select: { farmId: true } });
+        if (!flock || flock.farmId !== farmId) {
+            return NextResponse.json({ error: 'Flock not found on this farm.' }, { status: 404 });
+        }
+
         let remainingToConsume = parseFloat(quantityConsumed);
 
         const consumptionResult = await prisma.$transaction(async (tx) => {
@@ -102,14 +105,17 @@ export async function POST(request, { params }) {
 
                 const quantityFromThisLot = Math.min(lot.remainingQuantity, remainingToConsume);
 
-                await tx.feedConsumption.create({
+                const created = await tx.feedConsumption.create({
                     data: {
-                        date: new Date(date),
+                        date: date ? new Date(date) : new Date(),
                         quantity: quantityFromThisLot,
                         flockId,
                         inventoryLotId: lot.id,
                         recordedById: user.id,
                     },
+                });
+                await recordCreated(tx, {
+                    farmId, flockId, recordType: 'FEED', record: created, userId: user.id,
                 });
 
                 await tx.inventoryLot.update({

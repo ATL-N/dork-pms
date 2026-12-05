@@ -2,6 +2,7 @@ import prisma from '@/app/lib/prisma';
 import { NextResponse } from 'next/server';
 import { sendPushNotification } from '@/app/lib/notificationService';
 import { getStartOfDay, getEndOfDay } from '@/app/lib/dateUtils';
+import { collectDigest, digestMessage, digestRecipients } from '@/app/lib/farmDigest';
 
 // A simple secret to protect the endpoint.
 const TRIGGER_SECRET = process.env.NOTIFICATION_TRIGGER_SECRET;
@@ -291,6 +292,38 @@ export async function POST(request) {
                     await sendPushNotification(user.fcmToken, title, body, { screen: '/production/add-feed' });
                 }
                 triggeredCount += missingFeed.length;
+                break;
+            }
+
+            case 'digest': {
+                // "Yesterday on the farm" for owners and managers.
+                const farms = await prisma.farm.findMany({
+                    include: {
+                        owner: { select: { id: true, fcmToken: true } },
+                        users: {
+                            where: { role: { in: ['OWNER', 'MANAGER'] } },
+                            include: { user: { select: { id: true, fcmToken: true } } },
+                        },
+                    },
+                });
+                for (const farm of farms) {
+                    const recipients = digestRecipients(farm);
+                    if (recipients.length === 0) continue;
+                    try {
+                        const message = digestMessage(farm.name, await collectDigest(prisma, farm.id));
+                        if (!message) continue;
+                        for (const user of recipients) {
+                            await sendPushNotification(user.fcmToken, message.title, message.body, {
+                                action: 'view_insights',
+                                screen: '/insights',
+                                farmId: farm.id,
+                            });
+                            triggeredCount++;
+                        }
+                    } catch (e) {
+                        console.error(`[DIGEST] Farm ${farm.id} failed:`, e);
+                    }
+                }
                 break;
             }
 
